@@ -1,6 +1,20 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<script id="jwt-api-hook">
+(function(){
+  const origFetch = window.fetch.bind(window);
+  window.fetch = function(input, init = {}) {
+    const url = typeof input === "string" ? input : (input && input.url) || "";
+    if (url.startsWith("/api/")) {
+      const region = url.replace(/^\/api\//, "").split("?")[0];
+      const proxied = "/api/proxy?region=" + encodeURIComponent(region);
+      return origFetch(proxied, init);
+    }
+    return origFetch(input, init);
+  };
+})();
+</script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>TOXIC ASSETS LIVE</title>
