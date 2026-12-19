@@ -6,9 +6,11 @@
   const origFetch = window.fetch.bind(window);
   window.fetch = function(input, init = {}) {
     const url = typeof input === "string" ? input : (input && input.url) || "";
+    if (url.startsWith("/api/proxy")) return origFetch(input, init);
     if (url.startsWith("/api/")) {
-      const region = url.replace(/^\/api\//, "").split("?")[0];
-      const proxied = "/api/proxy?region=" + encodeURIComponent(region);
+      const clean = url.replace(/^\/api\//, "");
+      const [region, qs] = clean.split("?");
+      const proxied = "/api/proxy?region=" + encodeURIComponent(region) + (qs ? "&" + qs : "");
       return origFetch(proxied, init);
     }
     return origFetch(input, init);
