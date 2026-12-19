@@ -1,8 +1,22 @@
 import fs from "fs";
 import path from "path";
 
+const REGION_ALIASES = {
+  me: "middle_east",
+  middleeast: "middle_east",
+  eu: "eur",
+  global: "sg",
+};
+
 let cachedToken = "";
 let cachedUntil = 0;
+
+function normalizeRegion(raw) {
+  const clean = String(raw || "sg")
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "");
+  return REGION_ALIASES[clean] || clean || "sg";
+}
 
 function extractToken(payload) {
   if (!payload) return "";
@@ -57,11 +71,22 @@ async function getJwtToken() {
   return manualJwt.replace(/^Bearer\s+/i, "");
 }
 
-export default async function handler(req, res) {
-  const region = String(req.query.region || "sg")
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]/g, "");
+function readRegionJson(region) {
+  const candidates = [region, REGION_ALIASES[region], "sg"].filter(Boolean);
+  for (const name of candidates) {
+    const filePath = path.join(process.cwd(), "api", `${name}.json`);
+    if (fs.existsSync(filePath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+        return { ...parsed, region };
+      } catch (_) {}
+    }
+  }
+  return { region, source: "static", assets: [] };
+}
 
+export default async function handler(req, res) {
+  const region = normalizeRegion(req.query.region || req.query.server || "sg");
   const selfHost = String(req.headers.host || "").toLowerCase();
   const rawBase = (process.env.ASSETS_API_BASE || "").trim();
   const baseIsSelf =
@@ -73,38 +98,35 @@ export default async function handler(req, res) {
   const headerName = (process.env.ASSETS_JWT_HEADER || "Authorization").trim();
   const useBearer = (process.env.ASSETS_JWT_BEARER || "true").toLowerCase() !== "false";
 
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Cache-Control", "no-store");
+
   if (!baseIsSelf) {
-    try {
-      const target = `${rawBase.replace(/\/+$/, "")}/api/${encodeURIComponent(region)}`;
-      const r = await fetch(target, {
-        headers: {
-          Accept: "application/json",
-          ...(jwt
-            ? { [headerName]: useBearer ? `Bearer ${jwt}` : jwt }
-            : {}),
-        },
-      });
-      if (r.ok) {
-        const text = await r.text();
-        res.status(200);
-        res.setHeader("Content-Type", "application/json");
-        res.setHeader("Cache-Control", "no-store");
-        return res.send(text);
-      }
-    } catch (_) {}
+    const pathsToTry = [
+      `${rawBase.replace(/\/+$/, "")}/api/${encodeURIComponent(region)}`,
+      `${rawBase.replace(/\/+$/, "")}/api/assets?region=${encodeURIComponent(region)}`,
+    ];
+    for (const target of pathsToTry) {
+      try {
+        const r = await fetch(target, {
+          headers: {
+            Accept: "application/json",
+            ...(jwt ? { [headerName]: useBearer ? `Bearer ${jwt}` : jwt } : {}),
+          },
+        });
+        if (r.ok) {
+          const text = await r.text();
+          res.status(200);
+          res.setHeader("Content-Type", "application/json");
+          return res.send(text);
+        }
+      } catch (_) {}
+    }
   }
 
-  const localJson = path.join(process.cwd(), "api", `${region}.json`);
-  if (fs.existsSync(localJson)) {
-    res.status(200);
-    res.setHeader("Content-Type", "application/json");
-    return res.send(fs.readFileSync(localJson, "utf8"));
-  }
-
+  const fallback = readRegionJson(region);
   return res.status(200).json({
-    region,
+    ...fallback,
     jwt_loaded: Boolean(jwt),
-    source: "fallback",
-    assets: [],
   });
 }
