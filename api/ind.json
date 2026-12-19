@@ -1,5 +1,11 @@
 {
   "region": "ind",
   "source": "static",
-  "assets": []
+  "assets": [
+    {
+      "name": "Sample IND Banner",
+      "category": "Banner",
+      "url": "https://dl.dir.freefiremobile.com/common/OB56/IND/banner_sample.png"
+    }
+  ]
 }
