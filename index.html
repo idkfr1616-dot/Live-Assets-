@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TOXIC ASSETS LIVE</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: #090b10; color: #eef2ff; padding: 10px; }
+    .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .title { font-size: 17px; font-weight: 800; letter-spacing: 0.5px; background: linear-gradient(90deg,#38bdf8,#a855f7,#facc15); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+    .btn { background: #161b26; color: #fff; border: 1px solid #2b354b; border-radius: 8px; padding: 6px 10px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+    .btn.active { background: linear-gradient(90deg,#3b82f6,#8b5cf6); border-color: transparent; font-weight: 700; }
+    .btn.warn { border-color: #7c2d12; background: #261412; color: #fdba74; }
+    .btn.warn.active { background: #c2410c; color: #fff; border-color: transparent; }
+    .bar { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 8px; }
+    .search { width: 100%; background: #111622; border: 1px solid #252f44; color: #fff; border-radius: 8px; padding: 8px 10px; font-size: 13px; margin-bottom: 8px; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .card { background: #121722; border: 1px solid #232c3f; border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+    .thumb-wrap { position: relative; height: 102px; background: #0b0e14; display: flex; align-items: center; justify-content: center; }
+    .thumb-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .placeholder { font-size: 10px; color: #94a3b8; text-align: center; padding: 8px; }
+    .wm { position: absolute; right: 5px; bottom: 4px; font-size: 8px; opacity: 0.35; color: #fff; background: rgba(0,0,0,0.45); padding: 1px 4px; border-radius: 4px; pointer-events: none; }
+    .meta { padding: 6px 7px; display: flex; flex-direction: column; gap: 4px; }
+    .name { font-size: 11px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sub { font-size: 10px; color: #94a3b8; display: flex; justify-content: space-between; gap: 4px; }
+    .dates { background: #0c1018; border: 1px solid #1e2738; border-radius: 6px; padding: 4px 6px; font-size: 9px; color: #cbd5e1; line-height: 1.35; }
+    .dates div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .actions { display: flex; gap: 5px; margin-top: 2px; }
+    .actions button, .actions a { flex: 1; text-align: center; text-decoration: none; font-size: 10px; padding: 5px 6px; border-radius: 6px; border: 1px solid #2c3852; background: #192234; color: #e2e8f0; cursor: pointer; }
+    .toast { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); background: #16a34a; color: #fff; padding: 6px 12px; border-radius: 8px; font-size: 12px; display: none; z-index: 99; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div class="title">TOXIC ASSETS LIVE</div>
+    <div style="display:flex;gap:6px;">
+      <button class="btn warn" id="nonWorkBtn">Non-working Links (0)</button>
+      <button class="btn" id="syncBtn">Sync</button>
+    </div>
+  </div>
+  <input class="search" id="searchInput" placeholder="Search name..." />
+  <div class="bar" id="regionBar"></div>
+  <div class="bar" id="catBar"></div>
+  <div class="grid" id="list"></div>
+  <div class="toast" id="toast">Copied!</div>
+
+  <script>
+    const REGIONS = ["INDIA","SG","BD","PK","INDONESIA","CIS","EUROPE","US","NORTH_AMERICA","VIETNAM","THAILAND","MIDDLE_EAST"];
+    const CATS = ["All","Tab","Banner","Booyah Pass","Royale","Event","Tag & Effect","Other"];
+    let curRegion = "INDIA", curCat = "All", showNonWorking = false, allAssets = [];
+    const statusMap = new Map(); // url -> "ok" | "fail"
+    let probeTimer = null;
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg; t.style.display = "block";
+      setTimeout(() => t.style.display = "none", 1300);
+    }
+
+    function esc(v) {
+      return String(v ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/"/g,"&quot;");
+    }
+
+    function isTabItem(item) {
+      const hay = ((item.name || "") + " " + (item.url || "") + " " + (item.category || "")).toLowerCase();
+      return item.category === "Tab"
+        || /tabus|(?:^|[_/-])tab(?:[_.-]|$)/i.test(hay)
+        || /(?:tokan|tokbe|tokfi|tokle|tokin|fadlu|fadpm|fadan|_436x606|_458x300)/i.test(hay);
+    }
+    function getNonWorkingCount() {
+      let c = 0;
+      for (const it of allAssets) {
+        if (statusMap.get(it.url) === "fail") c++;
+      }
+      return c;
+    }
+
+    function updateNonWorkingButton() {
+      const btn = document.getElementById("nonWorkBtn");
+      const cnt = getNonWorkingCount();
+      btn.textContent = `Non-working Links (${cnt})`;
+      btn.className = "btn warn" + (showNonWorking ? " active" : "");
+    }
+
+    function renderBars() {
+      const rb = document.getElementById("regionBar");
+      rb.innerHTML = "";
+      REGIONS.forEach(r => {
+        const b = document.createElement("button");
+        b.className = "btn" + (r === curRegion ? " active" : "");
+        b.textContent = r === "NORTH_AMERICA" ? "NA" : r === "INDONESIA" ? "ID" : r === "MIDDLE_EAST" ? "ME (AR/EN)" : r.slice(0,3);
+        b.onclick = () => { curRegion = r; showNonWorking = false; renderBars(); loadRegion(false); };
+        rb.appendChild(b);
+      });
+
+      const cb = document.getElementById("catBar");
+      cb.innerHTML = "";
+      CATS.forEach(c => {
+        const b = document.createElement("button");
+        b.className = "btn" + (!showNonWorking && c === curCat ? " active" : "");
+        b.textContent = c;
+        b.onclick = () => { showNonWorking = false; curCat = c; renderBars(); renderList(); };
+        cb.appendChild(b);
+      });
+      updateNonWorkingButton();
+    }
+
+    function probeAssets(items) {
+      // Background check so CDN uploads automatically promote into live view
+      const queue = items.slice(0, 250);
+      let idx = 0;
+      function next() {
+        if (idx >= queue.length) return;
+        const it = queue[idx++];
+        if (!it.url || statusMap.get(it.url) === "ok") return next();
+        const img = new Image();
+        img.onload = () => {
+          const prev = statusMap.get(it.url);
+          statusMap.set(it.url, "ok");
+          updateNonWorkingButton();
+          if (prev === "fail") scheduleFailFlush();
+          next();
+        };
+        img.onerror = () => {
+          const prev = statusMap.get(it.url);
+          statusMap.set(it.url, "fail");
+          updateNonWorkingButton();
+          if (prev !== "fail") scheduleFailFlush();
+          next();
+        };
+        img.src = it.url + (it.url.includes("?") ? "&" : "?") + "t=" + Math.floor(Date.now() / 60000);
+      }
+      for (let i = 0; i < 4; i++) next();
+    }
+
+    function renderList() {
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      const box = document.getElementById("list");
+      box.className = "grid";
+
+      const items = allAssets.filter(it => {
+        const nameMatch = !q || (it.name || "").toLowerCase().includes(q);
+        if (!nameMatch) return false;
+        const st = statusMap.get(it.url);
+        if (showNonWorking) return st === "fail";
+        if (st === "fail") return false;
+        if (curCat === "All") return true;
+        if (curCat === "Tab") return isTabItem(it);
+        return (it.category || "Other") === curCat;
+      });
+
+      if (!items.length) {
+        box.innerHTML = `<div style="color:#94a3b8;font-size:12px;padding:12px;grid-column:1/-1;">${showNonWorking ? "No non-working links right now." : "No assets found."}</div>`;
+        return;
+      }
+
+      box.innerHTML = items.map(it => {
+        const safeUrl = esc(it.url || "");
+        const safeName = esc(it.name || "asset");
+        const startTxt = esc(it.start_time || "Not Specified");
+        const endTxt = esc(it.end_time || "Not Specified");
+        const isFail = statusMap.get(it.url) === "fail";
+        const mediaHtml = isFail
+          ? `<div class="placeholder">Pending CDN Upload<br/>(Auto-shows when live)</div>`
+          : `<img src="${safeUrl}" loading="lazy" data-url="${safeUrl}" onload="handleImgLoad(this)" onerror="handleImgFail(this)" />`;
+        return `
+          <div class="card">
+            <div class="thumb-wrap">
+              ${mediaHtml}
+              <div class="wm">@toxicffleakss</div>
+            </div>
+            <div class="meta">
+              <div class="name" title="${safeName}">${safeName}</div>
+              <div class="sub"><span>${esc(it.category || "Asset")}</span><span>${isFail ? "Pending" : esc(it.event_status || "")}</span></div>
+              <div class="dates">
+                <div>Start: ${startTxt}</div>
+                <div>End: ${endTxt}</div>
+              </div>
+              <div class="actions">
+                <a href="${safeUrl}" target="_blank" onclick="return openAssetDual(event, this, '${safeUrl}')">Open</a>
+                <button onclick="copyLink('${safeUrl}')">Copy Link</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    let failFlushTimer = null;
+    function scheduleFailFlush() {
+      updateNonWorkingButton();
+      if (failFlushTimer) clearTimeout(failFlushTimer);
+      failFlushTimer = setTimeout(() => {
+        if (showNonWorking) renderList();
+      }, 350);
+    }
+    function handleImgFail(imgEl) {
+      const url = imgEl && imgEl.dataset ? imgEl.dataset.url : "";
+      if (!url) return;
+      if (statusMap.get(url) !== "fail") {
+        statusMap.set(url, "fail");
+        const card = imgEl.closest(".card");
+        if (card && !showNonWorking) {
+          card.style.display = "none";
+        }
+        scheduleFailFlush();
+      }
+    }
+    function handleImgLoad(imgEl) {
+      const url = imgEl && imgEl.dataset ? imgEl.dataset.url : "";
+      if (!url) return;
+      if (statusMap.get(url) === "fail") {
+        statusMap.set(url, "ok");
+        scheduleFailFlush();
+      }
+    }
+    function markFail(url) {
+      if (statusMap.get(url) !== "fail") {
+        statusMap.set(url, "fail");
+        scheduleFailFlush();
+      }
+    }
+    function copyLink(url) {
+      navigator.clipboard?.writeText(url).catch(() => {});
+      showToast("Link Copied");
+    }
+
+    async function loadRegion(refresh) {
+      const box = document.getElementById("list");
+      box.innerHTML = '<div style="color:#94a3b8;font-size:12px;padding:12px;grid-column:1/-1;">Loading...</div>';
+      try {
+        const res = await fetch(`/api/${curRegion.toLowerCase()}${refresh ? "?refresh=1" : ""}`);
+        const data = await res.json();
+        allAssets = data.assets || [];
+        updateNonWorkingButton();
+        renderList();
+        probeAssets(allAssets);
+      } catch (e) {
+        box.innerHTML = '<div style="color:#f87171;font-size:12px;padding:12px;grid-column:1/-1;">API error</div>';
+      }
+    }
+
+    document.getElementById("nonWorkBtn").onclick = () => {
+      showNonWorking = !showNonWorking;
+      renderBars();
+      renderList();
+    };
+    document.getElementById("syncBtn").onclick = () => loadRegion(true);
+    document.getElementById("searchInput").oninput = renderList;
+
+    // Auto-recheck CDN every 60s so newly uploaded assets appear automatically
+    if (probeTimer) clearInterval(probeTimer);
+    probeTimer = setInterval(() => {
+      if (allAssets.length) probeAssets(allAssets);
+    }, 60000);
+
+    renderBars();
+    loadRegion(false);
+  </script>
+
+<script id="mena-client-twins">
+(function () {
+  function isMenaAsset(a) {
+    const u = String((a && a.url) || "");
+    const r = String((a && (a.server || a.region)) || "").toUpperCase();
+    return r.includes("MIDDLE_EAST") || r === "ME" || /\/ME\/|[_-]ME[_-]|[_-]me[_-]/i.test(u);
+  }
+
+  function makeTwinUrl(url, targetLang) {
+    if (!url) return null;
+    if (targetLang === "en") {
+      if (/_ar(?=\.[a-z0-9]+($|\?))/i.test(url)) return url.replace(/_ar(?=\.[a-z0-9]+($|\?))/i, "_en");
+      if (/_ar_/i.test(url)) return url.replace(/_ar_/i, "_en_");
+    } else {
+      if (/_en(?=\.[a-z0-9]+($|\?))/i.test(url)) return url.replace(/_en(?=\.[a-z0-9]+($|\?))/i, "_ar");
+      if (/_en_/i.test(url)) return url.replace(/_en_/i, "_ar_");
+    }
+    return null;
+  }
+
+  window.expandMenaTwinsClient = function (list) {
+    if (!Array.isArray(list)) return list;
+    const out = [];
+    const seen = new Set();
+    for (const item of list) {
+      if (!item || !item.url) continue;
+      if (!seen.has(item.url)) {
+        seen.add(item.url);
+        out.push(item);
+      }
+      if (!isMenaAsset(item)) continue;
+      for (const lang of ["en", "ar"]) {
+        const twinUrl = makeTwinUrl(item.url, lang);
+        if (twinUrl && twinUrl !== item.url && !seen.has(twinUrl)) {
+          seen.add(twinUrl);
+          const baseName = String(item.name || item.filename || "asset");
+          const twinName =
+            lang === "en"
+              ? (/_ar/i.test(baseName) ? baseName.replace(/_ar/i, "_en") : baseName + " [EN]")
+              : (/_en/i.test(baseName) ? baseName.replace(/_en/i, "_ar") : baseName + " [AR]");
+          out.push({ ...item, url: twinUrl, name: twinName, lang });
+        }
+      }
+    }
+    return out;
+  };
+
+  // Intercept fetch JSON responses containing assets so ME automatically gets AR + EN
+  const origFetch = window.fetch;
+  if (typeof origFetch === "function") {
+    window.fetch = async function (...args) {
+      const res = await origFetch.apply(this, args);
+      const reqUrl = String((args[0] && args[0].url) || args[0] || "");
+      if (!reqUrl.includes("/api/")) return res;
+      const clone = res.clone();
+      try {
+        const data = await clone.json();
+        if (data && Array.isArray(data.assets)) {
+          const srv = String(data.server || reqUrl || "").toUpperCase();
+          if (srv.includes("MIDDLE_EAST") || srv.includes("/ME") || data.assets.some(isMenaAsset)) {
+            data.assets = window.expandMenaTwinsClient(data.assets);
+            return new Response(JSON.stringify(data), {
+              status: res.status,
+              statusText: res.statusText,
+              headers: res.headers,
+            });
+          }
+        }
+      } catch (_) {}
+      return res;
+    };
+  }
+
+  // Click helper: if user clicks Open on an ME asset, open EN first or fallback to AR
+  document.addEventListener("click", function (e) {
+    const btn = e.target.closest("a, button");
+    if (!btn) return;
+    const txt = (btn.textContent || "").trim().toLowerCase();
+    if (txt !== "open") return;
+    const href = btn.getAttribute("href") || btn.dataset.url || "";
+    if (!/\/ME\/|[_-]ME[_-]/i.test(href)) return;
+    const enUrl = makeTwinUrl(href, "en");
+    const arUrl = makeTwinUrl(href, "ar");
+    if (enUrl && arUrl && enUrl !== arUrl) {
+      e.preventDefault();
+      window.open(enUrl, "_blank", "noopener,noreferrer");
+      setTimeout(() => window.open(arUrl, "_blank", "noopener,noreferrer"), 250);
+    }
+  }, true);
+})();
+</script>
+
+
+<script id="mena-direct-click-fix">
+(function(){
+  if (window.__menaClickFix) return;
+  window.__menaClickFix = true;
+
+  function swapLang(url, lang){
+    if (!url) return url;
+    if (lang === "en") return url.replace(/([_-])ar(?=[._?&#]|$)/i, "$1en");
+    return url.replace(/([_-])en(?=[._?&#]|$)/i, "$1ar");
+  }
+
+  function findUrl(el){
+    for (let cur = el, i = 0; cur && i < 6; cur = cur.parentElement, i++){
+      for (const attr of ["href","data-url","data-href","data-link","data-src"]){
+        const v = cur.getAttribute && cur.getAttribute(attr);
+        if (v && /^https?:\/\//i.test(v)) return v;
+      }
+      if (cur.dataset){
+        for (const k of Object.keys(cur.dataset)){
+          const v = cur.dataset[k];
+          if (v && /^https?:\/\//i.test(v)) return v;
+        }
+      }
+    }
+    return "";
+  }
+
+  document.addEventListener("click", function(e){
+    const target = e.target.closest("button,a,[role=button]");
+    if (!target) return;
+    const label = (target.innerText || target.textContent || "").trim().toLowerCase();
+    if (!label.includes("open") && !label.includes("en") && !label.includes("ar")) return;
+
+    const card = target.closest(".card,.asset-card,.item,[class*=card]") || document.body;
+    const cardText = (card.innerText || "");
+    const url = findUrl(target) || findUrl(card);
+    if (!url || !/(\/ME\/|[_-]ME[_-]|_ar\.|_en\.)/i.test(url + " " + cardText)) return;
+
+    const enUrl = swapLang(url, "en");
+    const arUrl = swapLang(url, "ar");
+    if (enUrl === arUrl) return;
+
+    if (label.includes("open")){
+      e.preventDefault();
+      e.stopPropagation();
+      const first = /_ar/i.test(url) ? enUrl : arUrl;
+      const second = first === enUrl ? arUrl : enUrl;
+      window.open(first, "_blank", "noopener,noreferrer");
+      setTimeout(() => window.open(second, "_blank", "noopener,noreferrer"), 200);
+    }
+  }, true);
+})();
+</script>
+
+
+<div id="mena-lang-bar" style="display:none;gap:8px;margin:8px 0;">
+  <button type="button" onclick="window.__setMenaLang&&window.__setMenaLang('both')">AR + EN</button>
+  <button type="button" onclick="window.__setMenaLang&&window.__setMenaLang('en')">EN Only</button>
+  <button type="button" onclick="window.__setMenaLang&&window.__setMenaLang('ar')">AR Only</button>
+</div>
+<script>
+(function(){
+  window.__menaLangMode = "both";
+  window.__setMenaLang = function(mode){
+    window.__menaLangMode = mode;
+    document.querySelectorAll("[data-mena-lang]").forEach(el=>{
+      const l = el.getAttribute("data-mena-lang");
+      el.style.display = (mode === "both" || mode === l) ? "" : "none";
+    });
+  };
+  const origOpen = window.open;
+  window.open = function(url, ...rest){
+    if (typeof url === "string" && /(\/ME\/|[_-]ME[_-])/i.test(url) && window.__menaLangMode === "both") {
+      const alt = /_ar(?=\.[a-z0-9]+($|\?))/i.test(url)
+        ? url.replace(/_ar(?=\.[a-z0-9]+($|\?))/i, "_en")
+        : url.replace(/_en(?=\.[a-z0-9]+($|\?))/i, "_ar");
+      const r = origOpen.call(this, url, ...rest);
+      if (alt && alt !== url) setTimeout(() => origOpen.call(this, alt, ...rest), 250);
+      return r;
+    }
+    return origOpen.call(this, url, ...rest);
+  };
+})();
+</script>
+
+
+<script id="mena-render-copy-fix">
+(function () {
+  function isMenaUrl(u) {
+    return typeof u === "string" && /(\/ME\/|[_-]ME[_-]|[_-]me[_-])/i.test(u);
+  }
+  function twinUrls(u) {
+    if (!isMenaUrl(u)) return [u];
+    let alt = null;
+    if (/_ar(?=\.[a-z0-9]+($|\?))/i.test(u)) alt = u.replace(/_ar(?=\.[a-z0-9]+($|\?))/i, "_en");
+    else if (/_en(?=\.[a-z0-9]+($|\?))/i.test(u)) alt = u.replace(/_en(?=\.[a-z0-9]+($|\?))/i, "_ar");
+    else if (/_ar_/i.test(u)) alt = u.replace(/_ar_/i, "_en_");
+    else if (/_en_/i.test(u)) alt = u.replace(/_en_/i, "_ar_");
+    return alt && alt !== u ? [u, alt] : [u];
+  }
+
+  // Wrap copyLink so ME copies both AR & EN links
+  const prevCopy = window.copyLink;
+  window.copyLink = function (url) {
+    const list = twinUrls(url);
+    const text = list.join("\n");
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+    if (typeof prevCopy === "function") {
+      try { return prevCopy.call(this, list.length > 1 ? text : url); } catch (_) {}
+    }
+  };
+
+  // Capture Open clicks on cards containing ME URLs and open both variants once
+  let lastOpenTs = 0;
+  document.addEventListener("click", function (e) {
+    const btn = e.target.closest("a, button");
+    if (!btn) return;
+    const label = (btn.textContent || "").trim().toLowerCase();
+    if (label !== "open") return;
+
+    const card = btn.closest("div") || document.body;
+    const onclickAttr = btn.getAttribute("onclick") || "";
+    const hrefAttr = btn.getAttribute("href") || "";
+    const match = (onclickAttr + " " + hrefAttr + " " + card.innerHTML).match(/https?:\/\/[^"'\s<>)]+/i);
+    const rawUrl = match ? match[0] : "";
+    const list = twinUrls(rawUrl);
+    if (list.length < 2) return;
+
+    const now = Date.now();
+    if (now - lastOpenTs < 600) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    lastOpenTs = now;
+
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const baseOpen = window.__origWindowOpen || window.open;
+    baseOpen.call(window, list[0], "_blank", "noopener,noreferrer");
+    setTimeout(() => baseOpen.call(window, list[1], "_blank", "noopener,noreferrer"), 250);
+  }, true);
+})();
+</script>
+
+
+<script id="mena-clean-dual-open">
+(function(){
+  function twinUrl(u){
+    if (!u || !/(\/ME\/|[_-]ME[_-]|[_-]me[_-])/i.test(u)) return null;
+    if (/_ar(?=\.[a-z0-9]+($|\?))/i.test(u)) return u.replace(/_ar(?=\.[a-z0-9]+($|\?))/i, "_en");
+    if (/_en(?=\.[a-z0-9]+($|\?))/i.test(u)) return u.replace(/_en(?=\.[a-z0-9]+($|\?))/i, "_ar");
+    if (/_ar_/i.test(u)) return u.replace(/_ar_/i, "_en_");
+    if (/_en_/i.test(u)) return u.replace(/_en_/i, "_ar_");
+    return null;
+  }
+
+  const nativeOpen = (window.__origWindowOpen || window.open).bind(window);
+
+  window.openAssetDual = function(ev, el, url){
+    const alt = twinUrl(url);
+    if (!alt || alt === url) return true;
+    if (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+    const w1 = nativeOpen(url, "_blank", "noopener,noreferrer");
+    const w2 = nativeOpen(alt, "_blank", "noopener,noreferrer");
+    if (!w1 || !w2) {
+      // Fallback bar if mobile browser blocks 2nd popup
+      let bar = document.getElementById("mena-dual-fallback");
+      if (!bar) {
+        bar = document.createElement("div");
+        bar.id = "mena-dual-fallback";
+        bar.style.cssText = "position:fixed;left:10px;right:10px;bottom:12px;z-index:99999;background:#14141c;color:#fff;border:1px solid #7c5cff;border-radius:10px;padding:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-family:sans-serif;font-size:13px;";
+        document.body.appendChild(bar);
+      }
+      bar.innerHTML =
+        '<span style="flex:1;min-width:140px;">ME Dual Links:</span>' +
+        '<a href="' + url + '" target="_blank" rel="noopener" style="padding:6px 10px;background:#2b2b3d;color:#fff;border-radius:6px;text-decoration:none;">Link 1</a>' +
+        '<a href="' + alt + '" target="_blank" rel="noopener" style="padding:6px 10px;background:#7c5cff;color:#fff;border-radius:6px;text-decoration:none;">Link 2 (Twin)</a>' +
+        '<button onclick="this.parentElement.remove()" style="padding:6px 8px;background:#333;color:#fff;border:0;border-radius:6px;">✕</button>';
+    }
+    return false;
+  };
+})();
+</script>
+
+</body>
+</html>
