@@ -15,8 +15,8 @@ const SERVERS = {
   INDIA: {
     url: "https://clientbp.freefireind.in/LoginGetAccountInfo",
     host: "clientbp.freefireind.in",
-    uid: process.env.FF_UID_INDIA || "6128338856",
-    password: process.env.FF_PASS_INDIA || "Toxic_TOXIC_FF_LEAKS_EiCAwDxv",
+    uid: process.env.FF_UID_INDIA || "4836173449",
+    password: process.env.FF_PASS_INDIA || "RAGHAV_RAGHAV_zgOGY0QG",
     releaseVersion: "OB56",
   },
   PK: {
