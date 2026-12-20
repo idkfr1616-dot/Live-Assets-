@@ -325,6 +325,8 @@ def classify_asset(url_or_name, *args, **kwargs):
         return "Banner"
     if "event" in hay:
         return "Event"
+    if re.search(r"(?:^|[_/-])title(?:[_.-]|$)", hay):
+        return "Title"
     return "Other"
 FF_EXTEND_RE = re.compile(r"(?:[_-](en|hi|e))?\.ff_extend$", re.IGNORECASE)
 
