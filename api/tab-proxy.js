@@ -1,9 +1,5 @@
-import fs from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const fs = require("fs");
+const path = require("path");
 
 const REGION_FILES = {
   INDIA: "india.json",
@@ -40,34 +36,43 @@ function findRegionFile(fileName) {
     path.join("/var/task/api", fileName),
   ];
   for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
+    try {
+      if (fs.existsSync(p)) return p;
+    } catch (_) {}
   }
   return null;
 }
 
-export default function handler(req, res) {
-  const rawRegion = String((req.query && req.query.region) || "sg").toUpperCase();
-  const fileName = REGION_FILES[rawRegion];
-  if (!fileName) {
-    return res.status(400).json({ status: "error", message: "Unsupported region" });
+module.exports = function handler(req, res) {
+  try {
+    const rawRegion = String((req && req.query && req.query.region) || "sg").toUpperCase();
+    const fileName = REGION_FILES[rawRegion];
+    if (!fileName) {
+      return res.status(400).json({ status: "error", message: "Unsupported region" });
+    }
+
+    const filePath = findRegionFile(fileName);
+    if (!filePath) {
+      return res.status(404).json({ status: "error", message: `Missing ${fileName}` });
+    }
+
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    const list = Array.isArray(parsed.assets) ? parsed.assets : [];
+    const tabAssets = list.filter(isTabAsset);
+
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Cache-Control", "public, max-age=120");
+    return res.status(200).json({
+      status: parsed.status || "success",
+      server: rawRegion,
+      total_tab_assets: tabAssets.length,
+      assets: tabAssets,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      status: "error",
+      message: err && err.message ? err.message : "Proxy error",
+    });
   }
-
-  const filePath = findRegionFile(fileName);
-  if (!filePath) {
-    return res.status(404).json({ status: "error", message: `Missing ${fileName}` });
-  }
-
-  const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
-  const list = Array.isArray(parsed.assets) ? parsed.assets : [];
-  const tabAssets = list.filter(isTabAsset);
-
-  res.setHeader("Content-Type", "application/json; charset=utf-8");
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Cache-Control", "public, max-age=120");
-  return res.status(200).json({
-    status: parsed.status || "success",
-    server: rawRegion,
-    total_tab_assets: tabAssets.length,
-    assets: tabAssets,
-  });
-}
+};

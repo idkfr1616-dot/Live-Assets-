@@ -1,9 +1,4 @@
 {
-  "functions": {
-    "api/tab-proxy.js": {
-      "includeFiles": "api/*.json"
-    }
-  },
   "rewrites": [
     { "source": "/apiTab/proxy", "destination": "/api/tab-proxy" }
   ]
