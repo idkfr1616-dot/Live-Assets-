@@ -173,6 +173,24 @@
       for (let i = 0; i < 4; i++) next();
     }
 
+    
+    const failedPngUrls = new Set();
+    function pngHasJpgSibling(url, list) {
+      if (!/\.png(\?|$)/i.test(url)) return false;
+      const jpgAlt = url.replace(/\.png(\?|$)/i, ".jpg$1");
+      return list.some(x => x && x.url === jpgAlt);
+    }
+    window.__markTabImgFail = function(img, url) {
+      if (url && /\.png(\?|$)/i.test(url)) failedPngUrls.add(url);
+      if (typeof handleImgFail === "function") {
+        try { handleImgFail(img, url); } catch (_) {}
+      }
+      const card = img && (img.closest(".card") || img.closest(".asset-card") || img.parentElement);
+      if (card && curCat === "Tab" && !showNonWorking) {
+        card.style.display = "none";
+      }
+    };
+
     function renderList() {
       const q = document.getElementById("searchInput").value.trim().toLowerCase();
       const box = document.getElementById("list");
@@ -197,7 +215,7 @@
         if (showNonWorking) return st === "fail";
         if (st === "fail" && !tabMode) return false;
         if (curCat === "All") return true;
-        if (curCat === "Tab") return isTabItem(it);
+        if (curCat === "Tab") { if (!isTabItem(it)) return false; if (failedPngUrls.has(it.url) || pngHasJpgSibling(it.url, sourceAssets)) return false; return true; }
         return (it.category || "Other") === curCat;
       });
 
