@@ -5,18 +5,18 @@ const JWT_API_BASE = process.env.JWT_API_BASE || "https://jwt-ob56.onrender.com/
 const PAYLOAD = Buffer.from("8670E1138849B590CAE49AC903151DA2", "hex");
 
 const SERVERS = {
-  INDIA: {
-    url: "https://clientbp.freefireind.in/LoginGetAccountInfo",
-    host: "clientbp.freefireind.in",
-    uid: process.env.FF_UID_INDIA || "6128338856",
-    password: process.env.FF_PASS_INDIA || "Toxic_TOXIC_FF_LEAKS_EiCAwDxv",
-    releaseVersion: "OB56",
-  },
   SG: {
     url: "https://clientbp.ppmainecoonghj.com/LoginGetAccountInfo",
     host: "clientbp.ppmainecoonghj.com",
     uid: process.env.FF_UID_SG || "8533212178",
     password: process.env.FF_PASS_SG || "1321B1B5912BA0390055F07B6ED6D74BAAE1CA4617DDF116CB92C35128FD7F4F",
+    releaseVersion: "OB56",
+  },
+  INDIA: {
+    url: "https://clientbp.freefireind.in/LoginGetAccountInfo",
+    host: "clientbp.freefireind.in",
+    uid: process.env.FF_UID_INDIA || "6128338856",
+    password: process.env.FF_PASS_INDIA || "Toxic_TOXIC_FF_LEAKS_EiCAwDxv",
     releaseVersion: "OB56",
   },
   PK: {
@@ -125,10 +125,10 @@ const REGION_ALIASES = {
 const JWT_CACHE = new Map();
 
 function normalizeRegion(raw) {
-  const clean = String(raw || "ind")
+  const clean = String(raw || "sg")
     .toLowerCase()
     .replace(/[^a-z0-9_-]/g, "");
-  return REGION_ALIASES[clean] || clean || "ind";
+  return REGION_ALIASES[clean] || clean || "sg";
 }
 
 function classifyAsset(url) {
@@ -223,8 +223,57 @@ async function getTokenForServer(serverKey, cfg, force = false) {
   return token;
 }
 
+async function tryFetchServer(serverKey, region) {
+  const cfg = SERVERS[serverKey];
+  if (!cfg) throw new Error(`Unknown server ${serverKey}`);
+
+  let token = await getTokenForServer(serverKey, cfg, false);
+  let r = await fetch(cfg.url, {
+    method: "POST",
+    headers: {
+      Host: cfg.host,
+      "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
+      Accept: "*/*",
+      "X-GA-SV": String(Math.floor(Date.now() / 1000)),
+      Authorization: `Bearer ${token}`,
+      "X-GA": "v1 1",
+      ReleaseVersion: cfg.releaseVersion,
+      "Content-Type": "application/x-www-form-urlencoded",
+      "X-Unity-Version": "2018.4.12f1",
+    },
+    body: PAYLOAD,
+    signal: AbortSignal.timeout(15000),
+  });
+
+  if (r.status === 401 || r.status === 403) {
+    token = await getTokenForServer(serverKey, cfg, true);
+    r = await fetch(cfg.url, {
+      method: "POST",
+      headers: {
+        Host: cfg.host,
+        "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
+        Accept: "*/*",
+        "X-GA-SV": String(Math.floor(Date.now() / 1000)),
+        Authorization: `Bearer ${token}`,
+        "X-GA": "v1 1",
+        ReleaseVersion: cfg.releaseVersion,
+        "Content-Type": "application/x-www-form-urlencoded",
+        "X-Unity-Version": "2018.4.12f1",
+      },
+      body: PAYLOAD,
+      signal: AbortSignal.timeout(15000),
+    });
+  }
+
+  if (!r.ok) throw new Error(`Login HTTP ${r.status}`);
+  const buf = Buffer.from(await r.arrayBuffer());
+  const assets = extractAssetsFromText(buf.toString("latin1"), region);
+  if (!assets.length) throw new Error("No assets in response");
+  return assets;
+}
+
 function readRegionJson(region) {
-  const candidates = [region, REGION_ALIASES[region], "ind", "sg"].filter(Boolean);
+  const candidates = [region, REGION_ALIASES[region], "sg", "ind"].filter(Boolean);
   for (const name of candidates) {
     const filePath = path.join(process.cwd(), "api", `${name}.json`);
     if (fs.existsSync(filePath)) {
@@ -243,85 +292,42 @@ function readRegionJson(region) {
 }
 
 export default async function handler(req, res) {
-  const region = normalizeRegion(req.query.region || req.query.server || "ind");
-  const serverKey = SERVER_MAP[region] || "INDIA";
-  const cfg = SERVERS[serverKey] || SERVERS.INDIA;
+  const rawRegion = req.query.region || req.query.server;
+  const region = normalizeRegion(rawRegion || "sg");
+  const requestedServer = SERVER_MAP[region] || "SG";
 
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Cache-Control", "no-store");
 
-  try {
-    let token = await getTokenForServer(serverKey, cfg, false);
-    let r = await fetch(cfg.url, {
-      method: "POST",
-      headers: {
-        Host: cfg.host,
-        "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
-        Accept: "*/*",
-        "X-GA-SV": String(Math.floor(Date.now() / 1000)),
-        Authorization: `Bearer ${token}`,
-        "X-GA": "v1 1",
-        ReleaseVersion: cfg.releaseVersion,
-        "Content-Type": "application/x-www-form-urlencoded",
-        "X-Unity-Version": "2018.4.12f1",
-      },
-      body: PAYLOAD,
-      signal: AbortSignal.timeout(15000),
-    });
+  const order = [requestedServer, "SG", ...Object.keys(SERVERS)].filter(
+    (v, i, arr) => arr.indexOf(v) === i
+  );
 
-    if (r.status === 401 || r.status === 403) {
-      token = await getTokenForServer(serverKey, cfg, true);
-      r = await fetch(cfg.url, {
-        method: "POST",
-        headers: {
-          Host: cfg.host,
-          "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
-          Accept: "*/*",
-          "X-GA-SV": String(Math.floor(Date.now() / 1000)),
-          Authorization: `Bearer ${token}`,
-          "X-GA": "v1 1",
-          ReleaseVersion: cfg.releaseVersion,
-          "Content-Type": "application/x-www-form-urlencoded",
-          "X-Unity-Version": "2018.4.12f1",
-        },
-        body: PAYLOAD,
-        signal: AbortSignal.timeout(15000),
+  let lastError = "";
+  for (const serverKey of order) {
+    try {
+      const assets = await tryFetchServer(serverKey, region);
+      return res.status(200).json({
+        region,
+        server: serverKey,
+        source: "live-game",
+        jwt_loaded: true,
+        total_assets: assets.length,
+        assets,
+        items: assets,
       });
+    } catch (err) {
+      lastError = `${serverKey}: ${String(err?.message || err)}`;
     }
-
-    if (r.ok) {
-      const buf = Buffer.from(await r.arrayBuffer());
-      const assets = extractAssetsFromText(buf.toString("latin1"), region);
-      if (assets.length > 0) {
-        return res.status(200).json({
-          region,
-          server: serverKey,
-          source: "live-game",
-          jwt_loaded: true,
-          total_assets: assets.length,
-          assets,
-          items: assets,
-        });
-      }
-    }
-  } catch (err) {
-    const fallback = readRegionJson(region);
-    return res.status(200).json({
-      ...fallback,
-      region,
-      server: serverKey,
-      source: "static-fallback",
-      jwt_loaded: false,
-      live_error: String(err?.message || err),
-    });
   }
 
   const fallback = readRegionJson(region);
   return res.status(200).json({
     ...fallback,
     region,
-    server: serverKey,
+    server: requestedServer,
     source: "static-fallback",
     jwt_loaded: false,
+    live_error: lastError,
   });
 }
