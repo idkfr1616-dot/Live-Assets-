@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "/apiTab/proxy", "destination": "/api/tab-proxy" }
+  ]
+}
