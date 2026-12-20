@@ -133,12 +133,45 @@ function normalizeRegion(raw) {
 
 function classifyAsset(url) {
   const low = String(url || "").toLowerCase();
+  if (low.includes("_tab_") || low.includes("tab_") || low.includes("/tab") || low.includes("tabind") || low.includes("tabsg")) return "Tab";
   if (low.includes("/bp") || low.includes("booyah") || low.includes("bp_")) return "Booyah Pass";
   if (low.includes("tag") || low.includes("entrance") || low.includes("tutorial")) return "Tag & Effect";
   if (low.includes("banner") || low.includes("splash")) return "Banner";
   if (low.includes("wheel") || low.includes("royale") || low.includes("gacha") || low.includes("luck")) return "Royale";
   if (low.includes("topup") || low.includes("event")) return "Event";
   return "Other";
+}
+
+function extractTabAssetsFromText(rawText, region) {
+  const regUpper = String(region || "ind").toUpperCase();
+  const host = regUpper === "IND" ? "https://dl.aw.freefiremobile.com" : "https://dl.dir.freefiremobile.com";
+  const matches = rawText.match(/(?:https?:\/\/[^\s"'<>\\]+?|(?:Local\/[A-Za-z0-9_-]+\/config\/|OB\d+\/[A-Za-z0-9_-]{2,8}\/|common\/)[A-Za-z0-9_./-]+)[Tt][Aa][Bb][A-Za-z0-9_./-]*\.(?:png|jpe?g|webp)/g) || [];
+  const seen = new Set();
+  const out = [];
+
+  for (const raw of matches) {
+    const clean = raw.replace(/(\.(?:png|jpe?g|webp)).*$/i, "$1").replace(/^\/+/, "");
+    const url = /^https?:\/\//i.test(clean)
+      ? clean
+      : clean.toLowerCase().startsWith("common/")
+      ? `https://dl.dir.freefiremobile.com/${clean}`
+      : `${host}/common/${clean}`;
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const filename = url.split("/").pop() || "tab.jpg";
+    out.push({
+      id: filename,
+      name: filename.replace(/\.(?:png|jpe?g|webp)$/i, ""),
+      title: filename.replace(/\.(?:png|jpe?g|webp)$/i, ""),
+      region,
+      category: "Tab",
+      type: "Tab",
+      url,
+      image: url,
+      working: true,
+    });
+  }
+  return out;
 }
 
 function extractAssetsFromText(rawText, region) {
@@ -190,6 +223,14 @@ function extractAssetsFromText(rawText, region) {
     });
   }
 
+  const tabAssets = extractTabAssetsFromText(rawText, region);
+  const existingUrls = new Set(assets.map(a => a.url));
+  for (const t of tabAssets) {
+    if (!existingUrls.has(t.url)) {
+      existingUrls.add(t.url);
+      assets.push(t);
+    }
+  }
   return assets;
 }
 
