@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const https = require("https");
 
 const REGION_FILES = {
   INDIA: "india.json",
@@ -22,6 +23,8 @@ const REGION_FILES = {
   MIDDLE_EAST: "middle_east.json",
 };
 
+const RAW_BASE = "https://raw.githubusercontent.com/idkfr1616-dot/Live-Assets-/main/api/";
+
 function isTabAsset(item) {
   if (!item || typeof item !== "object") return false;
   const hay = `${item.name || ""} ${item.filename || ""} ${item.url || ""} ${item.category || ""}`.toLowerCase();
@@ -43,7 +46,30 @@ function findRegionFile(fileName) {
   return null;
 }
 
-module.exports = function handler(req, res) {
+function fetchJson(url) {
+  return new Promise((resolve, reject) => {
+    https
+      .get(url, (resp) => {
+        if (resp.statusCode !== 200) {
+          resp.resume();
+          return reject(new Error(`HTTP ${resp.statusCode}`));
+        }
+        let raw = "";
+        resp.setEncoding("utf8");
+        resp.on("data", (chunk) => (raw += chunk));
+        resp.on("end", () => {
+          try {
+            resolve(JSON.parse(raw));
+          } catch (e) {
+            reject(e);
+          }
+        });
+      })
+      .on("error", reject);
+  });
+}
+
+module.exports = async function handler(req, res) {
   try {
     const rawRegion = String((req && req.query && req.query.region) || "sg").toUpperCase();
     const fileName = REGION_FILES[rawRegion];
@@ -51,20 +77,22 @@ module.exports = function handler(req, res) {
       return res.status(400).json({ status: "error", message: "Unsupported region" });
     }
 
+    let parsed = null;
     const filePath = findRegionFile(fileName);
-    if (!filePath) {
-      return res.status(404).json({ status: "error", message: `Missing ${fileName}` });
+    if (filePath) {
+      parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    } else {
+      parsed = await fetchJson(RAW_BASE + fileName);
     }
 
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
-    const list = Array.isArray(parsed.assets) ? parsed.assets : [];
+    const list = Array.isArray(parsed && parsed.assets) ? parsed.assets : [];
     const tabAssets = list.filter(isTabAsset);
 
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Cache-Control", "public, max-age=120");
     return res.status(200).json({
-      status: parsed.status || "success",
+      status: (parsed && parsed.status) || "success",
       server: rawRegion,
       total_tab_assets: tabAssets.length,
       assets: tabAssets,
