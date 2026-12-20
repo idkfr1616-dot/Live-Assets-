@@ -1,5 +1,9 @@
 import fs from "fs";
 import path from "path";
+import { fileURLToPath } from "url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const REGION_FILES = {
   INDIA: "india.json",
@@ -28,6 +32,19 @@ function isTabAsset(item) {
   return item.category === "Tab" || /(?:^|[_/-])tab(?:[_.-]|$)/.test(hay);
 }
 
+function findRegionFile(fileName) {
+  const candidates = [
+    path.join(__dirname, fileName),
+    path.join(process.cwd(), "api", fileName),
+    path.resolve(__dirname, "..", "api", fileName),
+    path.join("/var/task/api", fileName),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
 export default function handler(req, res) {
   const rawRegion = String((req.query && req.query.region) || "sg").toUpperCase();
   const fileName = REGION_FILES[rawRegion];
@@ -35,8 +52,8 @@ export default function handler(req, res) {
     return res.status(400).json({ status: "error", message: "Unsupported region" });
   }
 
-  const filePath = path.join(process.cwd(), "api", fileName);
-  if (!fs.existsSync(filePath)) {
+  const filePath = findRegionFile(fileName);
+  if (!filePath) {
     return res.status(404).json({ status: "error", message: `Missing ${fileName}` });
   }
 
