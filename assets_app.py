@@ -550,6 +550,46 @@ class AssetsAPIHandler(BaseHTTPRequestHandler):
             self.send_json({"status": "ok", "data": data})
             return
 
+        if path == "/apitab/proxy":
+            req_server = (qs.get("region", ["INDIA"])[0] or "INDIA").upper()
+            alias_map = {
+                "ME": "MIDDLE_EAST",
+                "MENA": "MIDDLE_EAST",
+                "ID": "INDONESIA",
+                "NA": "NORTH_AMERICA",
+                "VN": "VIETNAM",
+                "TH": "THAILAND",
+                "EU": "EUROPE",
+                "EUR": "EUROPE",
+            }
+            req_server = alias_map.get(req_server, req_server)
+            if req_server not in SERVERS:
+                self.send_json({"status": "error", "message": "Unknown region"}, status_code=400)
+                return
+
+            payload = fetch_server_assets(req_server, SERVERS[req_server], force_refresh=force)
+            assets = payload.get("assets", []) if isinstance(payload, dict) else []
+            tab_assets = []
+            for a in assets:
+                if not isinstance(a, dict):
+                    continue
+                hay = " ".join([
+                    str(a.get("name") or ""),
+                    str(a.get("filename") or ""),
+                    str(a.get("url") or ""),
+                    str(a.get("category") or ""),
+                ]).lower()
+                if a.get("category") == "Tab" or re.search(r"(?:^|[_/-])tab(?:[_.-]|$)", hay):
+                    tab_assets.append(a)
+
+            self.send_json({
+                "status": payload.get("status", "ok") if isinstance(payload, dict) else "ok",
+                "server": req_server,
+                "total_tab_assets": len(tab_assets),
+                "assets": tab_assets,
+            })
+            return
+
         if path.startswith("/api/"):
             req_server = path.replace("/api/", "").upper()
             if req_server in SERVERS:
