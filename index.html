@@ -181,7 +181,7 @@
       return list.some(x => x && x.url === jpgAlt);
     }
     window.__markTabImgFail = function(img, url) {
-      if (url && /\.png(\?|$)/i.test(url)) failedPngUrls.add(url);
+      if (url) failedPngUrls.add(url);
       if (typeof handleImgFail === "function") {
         try { handleImgFail(img, url); } catch (_) {}
       }
@@ -190,6 +190,20 @@
         card.style.display = "none";
       }
     };
+
+    
+    function isRedundantBaseTab(url, list) {
+      if (!url) return false;
+      // Only target base URLs ending with _Tab_XX.jpg or _Tab_XX.png (no _en/_hi)
+      const m = url.match(/^(.*_Tab_[A-Z]{2,3})\.(jpg|png)(\?.*)?$/i);
+      if (!m) return false;
+      const prefix = m[1];
+      const q = m[3] || "";
+      return list.some(x => x && x.url && (
+        x.url.startsWith(prefix + "_en.") ||
+        x.url.startsWith(prefix + "_hi.")
+      ));
+    }
 
     function renderList() {
       const q = document.getElementById("searchInput").value.trim().toLowerCase();
@@ -215,7 +229,7 @@
         if (showNonWorking) return st === "fail";
         if (st === "fail" && !tabMode) return false;
         if (curCat === "All") return true;
-        if (curCat === "Tab") { if (!isTabItem(it)) return false; if (failedPngUrls.has(it.url) || pngHasJpgSibling(it.url, sourceAssets)) return false; return true; }
+        if (curCat === "Tab") { if (!isTabItem(it)) return false; if (failedPngUrls.has(it.url) || pngHasJpgSibling(it.url, sourceAssets) || isRedundantBaseTab(it.url, sourceAssets)) return false; return true; }
         return (it.category || "Other") === curCat;
       });
 
