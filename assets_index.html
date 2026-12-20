@@ -64,6 +64,29 @@
   <script>
     const REGIONS = ["INDIA","SG","BD","PK","INDONESIA","CIS","EUROPE","US","NORTH_AMERICA","VIETNAM","THAILAND","MIDDLE_EAST"];
     const CATS = ["All","Tab","Banner","Booyah Pass","Royale","Event","Tag & Effect","Other"];
+    
+    const TAB_PROXY_SLUGS = {
+      INDIA: "india", SG: "sg", BD: "bd", PK: "pk",
+      INDONESIA: "id", CIS: "cis", EUROPE: "eur", US: "us",
+      NORTH_AMERICA: "na", VIETNAM: "vn", THAILAND: "th", MIDDLE_EAST: "me"
+    };
+    let tabProxyCache = { key: "", items: [] };
+
+    async function fetchTabProxy(region) {
+      const slug = TAB_PROXY_SLUGS[region] || region.toLowerCase();
+      if (tabProxyCache.key === slug && tabProxyCache.items.length) return tabProxyCache.items;
+      try {
+        const res = await fetch(`/apiTab/proxy?region=${encodeURIComponent(slug)}`);
+        if (!res.ok) return [];
+        const data = await res.json();
+        const list = Array.isArray(data.assets) ? data.assets : [];
+        tabProxyCache = { key: slug, items: list };
+        return list;
+      } catch (_) {
+        return [];
+      }
+    }
+
     let curRegion = "INDIA", curCat = "All", showNonWorking = false, allAssets = [];
     const statusMap = new Map(); // url -> "ok" | "fail"
     let probeTimer = null;
@@ -106,7 +129,7 @@
         const b = document.createElement("button");
         b.className = "btn" + (r === curRegion ? " active" : "");
         b.textContent = r === "NORTH_AMERICA" ? "NA" : r === "INDONESIA" ? "ID" : r === "MIDDLE_EAST" ? "ME (AR/EN)" : r.slice(0,3);
-        b.onclick = () => { curRegion = r; showNonWorking = false; renderBars(); loadRegion(false); };
+        b.onclick = () => { curRegion = r; showNonWorking = false; tabProxyCache = { key: "", items: [] }; renderBars(); loadRegion(false); };
         rb.appendChild(b);
       });
 
@@ -116,7 +139,7 @@
         const b = document.createElement("button");
         b.className = "btn" + (!showNonWorking && c === curCat ? " active" : "");
         b.textContent = c;
-        b.onclick = () => { showNonWorking = false; curCat = c; renderBars(); renderList(); };
+        b.onclick = () => { showNonWorking = false; curCat = c; renderBars(); renderList(); if (c === "Tab") { fetchTabProxy(curRegion).then(() => { if (curCat === "Tab") renderList(); }); } };
         cb.appendChild(b);
       });
       updateNonWorkingButton();
@@ -155,12 +178,24 @@
       const box = document.getElementById("list");
       box.className = "grid";
 
-      const items = allAssets.filter(it => {
+      const sourceAssets = (curCat === "Tab" && tabProxyCache.key === (TAB_PROXY_SLUGS[curRegion] || curRegion.toLowerCase()) && tabProxyCache.items.length)
+        ? (() => {
+            const seen = new Set(allAssets.map(x => x.url));
+            const merged = allAssets.slice();
+            for (const x of tabProxyCache.items) {
+              if (x && x.url && !seen.has(x.url)) { seen.add(x.url); merged.push(x); }
+            }
+            return merged;
+          })()
+        : allAssets;
+
+      const items = sourceAssets.filter(it => {
         const nameMatch = !q || (it.name || "").toLowerCase().includes(q);
         if (!nameMatch) return false;
         const st = statusMap.get(it.url);
+        const tabMode = !showNonWorking && curCat === "Tab";
         if (showNonWorking) return st === "fail";
-        if (st === "fail") return false;
+        if (st === "fail" && !tabMode) return false;
         if (curCat === "All") return true;
         if (curCat === "Tab") return isTabItem(it);
         return (it.category || "Other") === curCat;
@@ -217,7 +252,7 @@
       if (statusMap.get(url) !== "fail") {
         statusMap.set(url, "fail");
         const card = imgEl.closest(".card");
-        if (card && !showNonWorking) {
+        if (card && !showNonWorking && curCat !== "Tab") {
           card.style.display = "none";
         }
         scheduleFailFlush();
@@ -251,7 +286,7 @@
         allAssets = data.assets || [];
         updateNonWorkingButton();
         renderList();
-        probeAssets(allAssets);
+        probeAssets(allAssets); fetchTabProxy(curRegion).then(() => { if (curCat === "Tab") renderList(); });
       } catch (e) {
         box.innerHTML = '<div style="color:#f87171;font-size:12px;padding:12px;grid-column:1/-1;">API error</div>';
       }
@@ -268,7 +303,7 @@
     // Auto-recheck CDN every 60s so newly uploaded assets appear automatically
     if (probeTimer) clearInterval(probeTimer);
     probeTimer = setInterval(() => {
-      if (allAssets.length) probeAssets(allAssets);
+      if (allAssets.length) probeAssets(allAssets); fetchTabProxy(curRegion).then(() => { if (curCat === "Tab") renderList(); });
     }, 60000);
 
     renderBars();
